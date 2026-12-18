@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MediSlot</title>
+<style>
+:root{--blue:#0b4f8a;--dark:#083a66;--teal:#00796f;--bg:#f4f7fa;--line:#dbe3ec;--text:#1e2b3a}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",system-ui,Arial,sans-serif;background:var(--bg);color:var(--text);line-height:1.5}
+nav{background:#fff;border-top:4px solid var(--blue);border-bottom:1px solid var(--line);padding:12px 5%;display:flex;flex-wrap:wrap;gap:8px;justify-content:space-between;align-items:center}
+nav b{font-size:22px;color:var(--blue)}
+main{max-width:1100px;margin:auto;padding:24px 20px}
+h1,h2,h3{color:var(--dark);font-weight:600;margin:12px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin:16px 0;align-items:start}
+.card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:20px;box-shadow:0 1px 3px #0b2a4a0f;margin-bottom:8px}
+.hero{background:var(--blue);color:#fff;border:0;text-align:center;padding:48px 20px}
+.hero h1{color:#fff}
+.face{width:56px;height:56px;border-radius:50%;background:#e3eef8;color:var(--blue);display:flex;align-items:center;justify-content:center;font-weight:600;font-size:18px}
+button{background:var(--blue);color:#fff;border:1px solid var(--blue);border-radius:6px;padding:9px 16px;margin:3px;font:inherit;font-size:14px;font-weight:600;cursor:pointer}
+button:hover{background:var(--dark)}
+nav button,.hero button,button[data-act="move"]{background:#fff;color:var(--blue)}
+nav button:hover,.hero button:hover,button[data-act="move"]:hover{background:#e3eef8}
+button[data-status="Cancelled"]{background:#fff;color:#a12b2b;border-color:#d9a5a5}
+button[data-status="Cancelled"]:hover{background:#fbeeee}
+input,select{width:100%;padding:10px;margin:4px 0 12px;border:1px solid #c6d2df;border-radius:6px;font:inherit;background:#fff;color:var(--text)}
+input:focus,select:focus,button:focus-visible{outline:2px solid var(--teal);outline-offset:1px}
+.scroll{overflow-x:auto;border:1px solid var(--line);border-radius:8px}
+table{width:100%;border-collapse:collapse;background:#fff}
+th{background:#eaf1f8;color:var(--dark);font-size:13px}
+td,th{padding:11px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.badge{display:inline-block;padding:2px 10px;border-radius:99px;font-size:12px}
+.Pending{background:#fdf1d8;color:#7a5200}
+.Confirmed{background:#e1eefa;color:#0b4f8a}
+.Completed{background:#e0f2ec;color:#14684f}
+.Cancelled{background:#f3e6e6;color:#8f2a2a}
+</style>
+</head>
+<body>
+<nav><b>MediSlot</b><span></span></nav>
+<main id="app"></main>
+<script>
+const SPECS = ['Cardiology', 'Dermatology', 'Neurology', 'Orthopedics', 'Pediatrics', 'Gynecology', 'Dentistry', 'Ophthalmology', 'General Medicine', 'Psychiatry'];
+
+// Data is kept in this browser (localStorage) instead of a server database
+const KEY = 'medislot', DAY = 864e5, IST = 198e5;
+let db;
+const load = () => { db = JSON.parse(localStorage.getItem(KEY) || '{"users":[],"appts":[]}'); };
+const save = () => localStorage.setItem(KEY, JSON.stringify(db));
+const need = (ok, message) => { if (!ok) throw new Error(message); };
+const hash = async (email, p) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(email + p))), (n) => n.toString(16).padStart(2, '0')).join('');
+const find = (id) => db.users.find((u) => u.id === id);
+const session = (u) => ({ id: u.id, role: u.role, name: u.name });
+
+async function register(b) {
+  const role = b.role === 'doctor' ? 'doctor' : 'patient';
+  const email = String(b.email || '').trim().toLowerCase();
+  need(b.name && b.phone && /^\S+@\S+\.\S+$/.test(email) && String(b.password).length >= 8, 'Fill all fields. Password needs 8 or more characters.');
+  need(role === 'doctor' ? SPECS.includes(b.spec) && b.qualification && b.hospital && b.experience >= 0 && b.fee >= 0 : b.age > 0 && b.gender, 'Some details are missing');
+  need(!db.users.some((u) => u.email === email), 'Email already registered');
+  const { password, ...details } = b;
+  const u = { slot: 30, days: '1,2,3,4,5,6', sessions: '09:00-13:00,14:00-18:00', breaks: '', offdates: '',
+    ...details, role, email, id: db.users.length + 1, pass: await hash(email, password) };
+  for (const k of ['age', 'experience', 'fee']) if (k in u) u[k] = +u[k];
+  db.users.push(u);
+  return u;
+}
+
+async function seed() {
+  load();
+  if (db.users.length) return;
+  const base = { password: 'Password123', phone: '9000000000' };
+  const doc = { ...base, role: 'doctor', hospital: 'MediSlot Clinic', qualification: 'MBBS, MD' };
+  await register({ ...doc, name: 'Dr. Asha Raman', email: 'doctor@test.com', spec: 'Cardiology', experience: 10, fee: 600 });
+  await register({ ...doc, name: 'Dr. Vikram Iyer', email: 'skin@test.com', spec: 'Dermatology', experience: 7, fee: 500 });
+  await register({ ...base, name: 'Demo Patient', email: 'patient@test.com', age: 30, gender: 'Female' });
+  db.users.forEach((u) => { u.days = '0,1,2,3,4,5,6'; });
+  save();
+}
+
+const mins = (t) => +t.slice(0, 2) * 60 + +t.slice(3);
+const ranges = (s) => s.split(',').filter(Boolean).map((r) => r.split('-').map(mins));
+function slots(d) {
+  const now = Date.now(), out = [];
+  const taken = db.appts.filter((a) => a.doctor === d.id && a.status !== 'Cancelled' && a.finish > now);
+  for (let i = 0; i < 3; i++) {
+    const date = new Date(now + IST + i * DAY).toISOString().slice(0, 10);
+    if (d.offdates.includes(date) || !d.days.split(',').map(Number).includes(new Date(date).getUTCDay())) continue;
+    for (const [from, to] of ranges(d.sessions))
+      for (let m = from; m + d.slot <= to; m += d.slot) {
+        const start = Date.parse(date + 'T00:00:00+05:30') + m * 60000, finish = start + d.slot * 60000;
+        if (start <= now || start > now + 2 * DAY) continue;
+        if (ranges(d.breaks).some(([a, b]) => m < b && m + d.slot > a)) continue;
+        if (taken.some((t) => start < t.finish && finish > t.start)) continue;
+        out.push({ start, finish });
+      }
+  }
+  return out.sort((a, b) => a.start - b.start);
+}
+const doctor = (id) => {
+  const d = find(+id);
+  need(d?.role === 'doctor', 'Doctor not found');
+  return d;
+};
+const clean = (s) => String(s || '').replace(/\s/g, '');
+const validTimes = (s) => /^(\d\d:\d\d-\d\d:\d\d(,|$))*$/.test(s) &&
+  ranges(s).sort((a, b) => a[0] - b[0]).every(([a, b], i, x) => a < b && b <= 1440 && (!i || a >= x[i - 1][1]));
+const SORRY = 'Sorry! The selected doctor is not available at this time. Please choose another available time slot or select another doctor.';
+
+const actions = {
+  register: async (b) => session(await register(b)),
+  login: async (b) => {
+    const email = String(b.email).trim().toLowerCase(), u = db.users.find((x) => x.email === email);
+    need(u && u.pass === await hash(email, b.password), 'Wrong email or password');
+    return session(u);
+  },
+  doctors: () => db.users.filter((u) => u.role === 'doctor').map(({ pass, email, phone, ...d }) => d),
+  slots: (b) => slots(doctor(b.id)),
+  me: (b, u) => u,
+  schedule: (b, u) => {
+    need(u.role === 'doctor', 'Not allowed');
+    const days = clean(b.days), sessions = clean(b.sessions), breaks = clean(b.breaks), offdates = clean(b.offdates);
+    need([15, 20, 30, 60].includes(+b.slot) && /^[0-6](,[0-6])*$/.test(days) && validTimes(sessions) && validTimes(breaks) &&
+      /^(\d{4}-\d\d-\d\d(,|$))*$/.test(offdates), 'Check the format. Example times: 09:00-13:00,14:00-18:00');
+    Object.assign(u, { slot: +b.slot, days, sessions, breaks, offdates });
+    return {};
+  },
+  book: (b, u) => {
+    need(u.role === 'patient', 'Please log in as a patient');
+    const old = b.id && db.appts.find((a) => a.id === +b.id && a.patient === u.id && ['Pending', 'Confirmed'].includes(a.status) && a.start > Date.now());
+    need(!b.id || old, 'Appointment cannot be rescheduled');
+    const d = doctor(old ? old.doctor : b.doctor), s = slots(d).find((x) => x.start === b.start);
+    need(s, SORRY);
+    if (old) {
+      Object.assign(old, s, { status: 'Pending' });
+      return { id: old.id, name: d.name };
+    }
+    const reason = String(b.reason || '').trim();
+    need(reason.length >= 3, 'Please enter a reason for the visit');
+    const id = db.appts.length + 1;
+    db.appts.push({ id, doctor: d.id, patient: u.id, ...s, reason, status: 'Pending', booked: new Date().toISOString() });
+    return { id, name: d.name };
+  },
+  status: (b, u) => {
+    const a = db.appts.find((x) => x.id === +b.id && x[u.role] === u.id);
+    const from = { Confirmed: ['Pending'], Completed: ['Confirmed'], Cancelled: ['Pending', 'Confirmed'] }[b.status];
+    need(a && from?.includes(a.status), 'This change is not allowed');
+    need(u.role === 'doctor' || (b.status === 'Cancelled' && a.start > Date.now()), 'Not allowed');
+    need(b.status !== 'Completed' || a.start <= Date.now(), 'The appointment has not started yet');
+    need(b.status !== 'Cancelled' || b.note, 'A reason is required');
+    Object.assign(a, { status: b.status, note: b.note });
+    return {};
+  },
+  list: (b, u) => {
+    for (const a of db.appts) if (a.status === 'Pending' && a.start < Date.now()) Object.assign(a, { status: 'Cancelled', note: 'Not accepted in time' });
+    return db.appts.filter((a) => a[u.role] === u.id).sort((x, y) => y.start - x.start).map((a) => {
+      const d = find(a.doctor), p = find(a.patient);
+      return { ...a, doctorName: d.name, spec: d.spec, patientName: p.name, phone: p.phone, email: p.email, age: p.age, gender: p.gender };
+    });
+  },
+};
+
+// The lock stops two tabs from booking the same slot at once
+async function localApi(action, body, user) {
+  const work = async () => {
+    load();
+    const u = user && db.users.find((x) => x.id === user.id && x.role === user.role);
+    need(u || ['register', 'login', 'doctors', 'slots'].includes(action), 'Please log in');
+    const result = await actions[action](body, u);
+    save();
+    return result;
+  };
+  return navigator.locks ? navigator.locks.request(KEY, work) : work();
+}
+
+function client(SPECS) {
+  const $ = (s) => document.querySelector(s);
+  const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+  const zone = { timeZone: 'Asia/Kolkata' };
+  const when = (t) => new Date(t).toLocaleString('en-IN', { ...zone, dateStyle: 'medium', timeStyle: 'short' });
+  const day = (t) => new Date(t).toLocaleDateString('en-IN', zone);
+  let user = JSON.parse(sessionStorage.getItem('user') || 'null'), doctors = [], picked, moving;
+
+  const api = (action, body = {}) => localApi(action, body, user);
+  const field = (name, label, type = 'text', value = '', required = 'required') =>
+    `<label>${label}<input name="${name}" type="${type}" value="${esc(value)}" ${required}></label>`;
+
+  async function finder() {
+    doctors = await api('doctors');
+    return `<h2>Find a doctor</h2><div class="grid">
+      <select id="spec"><option value="">All specializations</option>${SPECS.map((s) => `<option>${s}</option>`).join('')}</select>
+      <input id="search" placeholder="Search by name or specialization">
+      <select id="sort"><option value="experience">Most experienced</option><option value="fee">Lowest fee</option></select>
+      </div><div id="cards" class="grid"></div><div id="slots"></div>`;
+  }
+  function cards() {
+    const spec = $('#spec').value, text = $('#search').value.toLowerCase(), by = $('#sort').value;
+    const list = doctors.filter((d) => (!spec || d.spec === spec) && (d.name + ' ' + d.spec).toLowerCase().includes(text))
+      .sort((a, b) => (by === 'fee' ? a.fee - b.fee : b.experience - a.experience));
+    $('#cards').innerHTML = list.map((d) => `<div class="card">
+      ${d.image?.startsWith('https://') ? `<img src="${esc(d.image)}" alt="" width="70">` : `<div class="face">${esc(d.name.replace(/^Dr\.?\s*/i, '').split(' ').map((w) => w[0]).slice(0, 2).join(''))}</div>`}
+      <h3>${esc(d.name)}</h3><p>${esc(d.spec)} · ${esc(d.qualification)}<br>${d.experience} years · ₹${d.fee}<br>${esc(d.hospital)}<br>
+      <small>${d.days.split(',').map((n) => 'Sun Mon Tue Wed Thu Fri Sat'.split(' ')[n]).join(' ')}</small></p>
+      <button data-act="slots" data-id="${d.id}">View slots</button></div>`).join('') || '<p>No doctors found.</p>';
+  }
+  async function showSlots(id, appointment) {
+    picked = id; moving = appointment;
+    const list = await api('slots', { id });
+    $('#slots').innerHTML = `<div class="card"><h3>${moving ? 'Choose a new time' : 'Choose a time'} (next 48 hours)</h3>
+      ${list.map((s) => `<button data-act="pick" data-start="${s.start}">${when(s.start)}</button>`).join('') || '<p>No open slots. Please select another doctor.</p>'}</div>`;
+    $('#slots').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  function table(list) {
+    if (!list.length) return '<p class="card">No appointments yet.</p>';
+    const isDoctor = user.role === 'doctor';
+    return `<div class="scroll"><table><tr><th>ID<th>${isDoctor ? 'Patient' : 'Doctor'}<th>When<th>Reason<th>Status<th>Actions</tr>` + list.map((a) => {
+      const button = (s, label) => `<button data-act="status" data-id="${a.id}" data-status="${s}">${label}</button>`;
+      let buttons = '';
+      if (a.status === 'Pending' || a.status === 'Confirmed') {
+        if (isDoctor) {
+          if (a.status === 'Pending') buttons = button('Confirmed', 'Accept') + button('Cancelled', 'Reject');
+          else buttons = (a.start <= Date.now() ? button('Completed', 'Complete') : '') + button('Cancelled', 'Cancel');
+        } else if (a.start > Date.now())
+          buttons = button('Cancelled', 'Cancel') + `<button data-act="move" data-id="${a.id}" data-doctor="${a.doctor}">Reschedule</button>`;
+      }
+      const who = isDoctor ? `${esc(a.patientName)}<br><small>${a.age} yrs, ${esc(a.gender)}<br>${esc(a.phone)}<br>${esc(a.email)}</small>`
+        : `${esc(a.doctorName)}<br><small>${esc(a.spec)}</small>`;
+      return `<tr><td>${a.id}<td>${who}<td>${when(a.start)}<td>${esc(a.reason)}<td><b class="badge ${a.status}">${a.status}</b><br><small>${esc(a.note)}</small><td>${buttons}`;
+    }).join('') + '</table></div>';
+  }
+
+  async function render() {
+    $('nav span').innerHTML = user ? `${esc(user.name)} <button data-act="logout">Logout</button>`
+      : '<button data-act="home">Home</button><button data-act="auth" data-role="doctor">Login as Doctor</button><button data-act="auth" data-role="patient">Patient Login</button>';
+    if (!user) {
+      $('#app').innerHTML = `<div class="card hero"><h1>Your doctor, within 48 hours</h1>
+        <button data-act="auth" data-role="patient">Book Appointment as Patient</button></div>` + await finder();
+      return cards();
+    }
+    const list = await api('list'), isDoctor = user.role === 'doctor';
+    const count = (test) => list.filter(test).length;
+    const stats = {
+      Total: list.length,
+      Today: count((a) => a.status !== 'Cancelled' && day(a.start) === day(Date.now())),
+      Upcoming: count((a) => a.start > Date.now() && ['Pending', 'Confirmed'].includes(a.status)),
+      Completed: count((a) => a.status === 'Completed'),
+      Cancelled: count((a) => a.status === 'Cancelled'),
+    };
+    let extra;
+    if (isDoctor) {
+      const me = await api('me'), profile = (await api('doctors')).find((d) => d.name === user.name);
+      if (profile) stats['Open slots'] = (await api('slots', { id: profile.id })).length;
+      extra = `<form id="schedule" class="card"><h3>Working schedule</h3>
+        <label>Appointment length (minutes)<select name="slot">${[15, 20, 30, 60].map((n) => `<option ${n === me.slot ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        ${field('days', 'Working days (0 = Sunday, 6 = Saturday)', 'text', me.days)}
+        ${field('sessions', 'Sessions', 'text', me.sessions)}
+        ${field('breaks', 'Breaks, e.g. 11:00-11:30', 'text', me.breaks, '')}
+        ${field('offdates', 'Unavailable dates, e.g. 2026-12-25', 'text', me.offdates, '')}
+        <button>Save schedule</button></form>`;
+    } else extra = await finder();
+    $('#app').innerHTML = `<div class="grid">${Object.entries(stats).map(([k, v]) => `<div class="card">${k}<h2>${v}</h2></div>`).join('')}</div>
+      <h2>Appointments</h2>${table(list)}${extra}`;
+    if (!isDoctor) cards();
+  }
+
+  const clicks = {
+    home: () => render(),
+    logout: () => { user = null; sessionStorage.clear(); render(); },
+    auth: ({ role }) => {
+      const extra = role === 'doctor'
+        ? `<label>Specialization<select name="spec">${SPECS.map((s) => `<option>${s}</option>`).join('')}</select></label>
+          ${field('qualification', 'Qualification')}${field('experience', 'Experience (years)', 'number')}${field('fee', 'Consultation fee', 'number')}
+          ${field('hospital', 'Hospital or clinic')}${field('image', 'Photo link (optional)', 'url', '', '')}`
+        : `${field('age', 'Age', 'number')}<label>Gender<select name="gender"><option>Female</option><option>Male</option><option>Other</option></select></label>`;
+      $('#app').innerHTML = `<div class="grid"><form id="login" class="card"><h2>Log in as ${role}</h2>
+        ${field('email', 'Email', 'email')}${field('password', 'Password', 'password')}<button>Log in</button></form>
+        <form id="register" class="card"><h2>New ${role}</h2><input type="hidden" name="role" value="${role}">
+        ${field('name', 'Full name')}${field('email', 'Email', 'email')}${field('password', 'Password (8+ characters)', 'password')}
+        ${field('phone', 'Phone')}${extra}<button>Register</button></form></div>`;
+    },
+    slots: ({ id }) => showSlots(+id, null),
+    move: ({ id, doctor }) => showSlots(+doctor, +id),
+    pick: async ({ start }) => {
+      if (!user) return clicks.auth({ role: 'patient' });
+      const reason = moving ? '' : prompt('Reason for consultation');
+      if (reason === null) return;
+      try {
+        const a = await api('book', { id: moving, doctor: picked, start: +start, reason });
+        alert(`Request sent!\nAppointment ID: ${a.id}\nDoctor: ${a.name}\nTime: ${when(+start)}\nStatus: Pending`);
+        render();
+      } catch (e) { alert(e.message); showSlots(picked, moving); }
+    },
+    status: async ({ id, status }) => {
+      const note = status === 'Cancelled' ? prompt('Reason for cancelling') : undefined;
+      if (note === null) return;
+      await api('status', { id: +id, status, note });
+      render();
+    },
+  };
+  document.addEventListener('click', (e) => { const b = e.target.closest('[data-act]'); if (b) clicks[b.dataset.act](b.dataset); });
+  document.addEventListener('input', (e) => { if (['spec', 'search', 'sort'].includes(e.target.id)) cards(); });
+  document.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const form = e.target.getAttribute('id'), result = await api(form, Object.fromEntries(new FormData(e.target)));
+    if (form === 'schedule') alert('Schedule saved');
+    else { user = result; sessionStorage.setItem('user', JSON.stringify(user)); }
+    render();
+  });
+  addEventListener('unhandledrejection', (e) => alert(e.reason.message));
+  render();
+}
+
+seed().then(() => client(SPECS));
+</script>
+</body>
+</html>
